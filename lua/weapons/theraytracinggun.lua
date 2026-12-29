@@ -83,6 +83,8 @@ function SWEP:SecondaryAttack()
     self:SetNextSecondaryFire(CurTime() + self.Secondary.Delay)
 end
 
+local serverOrbs = {}
+
 function SWEP:LaunchOrb()
     local owner = self:GetOwner()
     if not IsValid(owner) then return end
@@ -112,14 +114,7 @@ function SWEP:LaunchOrb()
     orb:Spawn()
     orb:Activate()
 
-    orb:SetSaveValue("m_flRadius", self.OrbRadius)
-    orb:SetSaveValue("m_flSpeed", self.OrbSpeed)
-    orb:SetSaveValue("m_flLifeTime", CurTime() + self.OrbLifetime)
-    orb:SetSaveValue("m_flLastBounceTime", 0)
-    orb:SetSaveValue("m_nMaxBounces", 999999)
-    orb:SetSaveValue("m_nBounceCount", 0)
-    orb:SetSaveValue("m_bBounceDie", false)
-    orb:SetSaveValue("m_bWeaponLaunched", true)
+    serverOrbs[orb] = true
 
     orb:SetCollisionGroup(COLLISION_GROUP_PROJECTILE)
     orb:SetNWBool("FunPulseOrb", true)
@@ -161,10 +156,10 @@ if SERVER then
         local dt = FrameTime()
         if dt <= 0 then return end
 
-        local orbs = ents.FindByClass("prop_combine_ball")
-
-        for _, orb in ipairs(orbs) do
-            if IsValid(orb) and orb:GetNWBool("FunPulseOrb", false) then
+        for orb in pairs(serverOrbs) do
+            if not IsValid(orb) then
+                serverOrbs[orb] = nil
+            elseif orb:GetNWBool("FunPulseOrb", false) then
                 local phys = orb:GetPhysicsObject()
                 if IsValid(phys) then
                     local vel = phys:GetVelocity()
@@ -175,18 +170,16 @@ if SERVER then
                         local dir = vel / speed
                         local pos = orb:GetPos()
 
-                        local filter = { orb }
-                        if IsValid(owner) then filter[#filter + 1] = owner end
-                        for _, other in ipairs(orbs) do
-                            if other ~= orb then filter[#filter + 1] = other end
-                        end
-
                         local tr = util.TraceHull({
                             start  = pos,
                             endpos = pos + dir * (speed * dt),
                             mins   = Vector(-radius, -radius, -radius),
                             maxs   = Vector(radius, radius, radius),
-                            filter = filter,
+                            filter = function(ent)
+                                if not IsValid(ent) then return true end
+                                if ent == owner then return false end
+                                return not ent:GetNWBool("FunPulseOrb", false)
+                            end,
                             mask   = MASK_SOLID
                         })
 
@@ -196,6 +189,8 @@ if SERVER then
                             if reflect:LengthSqr() < 0.01 then
                                 reflect = -dir
                             end
+                            -- Keep the orb on the surface so it cannot pass into the hit object.
+                            orb:SetPos(tr.HitPos + normal)
                             phys:SetVelocity(reflect * speed)
 
                             if tr.HitNonWorld and IsValid(tr.Entity) and tr.Entity ~= owner then
@@ -219,6 +214,7 @@ if SERVER then
 
     hook.Add("EntityRemoved", "FunPulseOrbCleanup", function(ent)
         orbHitTimes[ent] = nil
+        serverOrbs[ent] = nil
     end)
 end
 
