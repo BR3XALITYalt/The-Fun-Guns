@@ -15,7 +15,7 @@ SWEP.SlotPos = 2
 
 SWEP.Primary.ClipSize    = -1
 SWEP.Primary.DefaultClip = -1
-SWEP.Primary.Automatic   = false
+SWEP.Primary.Automatic   = true
 SWEP.Primary.Ammo        = "none"
 SWEP.Primary.Delay       = 0.75
 
@@ -123,6 +123,7 @@ function SWEP:LaunchOrb()
 
     orb:SetCollisionGroup(COLLISION_GROUP_PROJECTILE)
     orb:SetNWBool("FunPulseOrb", true)
+    orb:SetNWFloat("FunPulseOrbRadius", self.OrbRadius)
 
     orb:PhysicsInitSphere(self.OrbRadius)
 
@@ -130,6 +131,10 @@ function SWEP:LaunchOrb()
     if IsValid(phys) then
         phys:Wake()
         phys:EnableGravity(false)
+        -- Bounce is done in Lua below. The engine ball code removes the orb on the
+        -- first contact, so the orb must not use physical collisions.
+        phys:EnableCollisions(false)
+        phys:SetDamping(0, 0)
         phys:SetMass(50)
         phys:SetVelocity(aimDir * self.OrbSpeed)
     end
@@ -150,44 +155,70 @@ function SWEP:LaunchOrb()
 end
 
 if SERVER then
-    local orbVelocities = {}
+    local orbHitTimes = {}
 
-    hook.Add("Think", "FunPulseOrbVelocityTracker", function()
-        for _, orb in ipairs(ents.FindByClass("prop_combine_ball")) do
+    hook.Add("Think", "FunPulseOrbBounce", function()
+        local dt = FrameTime()
+        if dt <= 0 then return end
+
+        local orbs = ents.FindByClass("prop_combine_ball")
+
+        for _, orb in ipairs(orbs) do
             if IsValid(orb) and orb:GetNWBool("FunPulseOrb", false) then
                 local phys = orb:GetPhysicsObject()
                 if IsValid(phys) then
-                    orbVelocities[orb] = phys:GetVelocity()
+                    local vel = phys:GetVelocity()
+                    local speed = vel:Length()
+                    if speed > 1 then
+                        local radius = orb:GetNWFloat("FunPulseOrbRadius", 18)
+                        local owner = orb:GetOwner()
+                        local dir = vel / speed
+                        local pos = orb:GetPos()
+
+                        local filter = { orb }
+                        if IsValid(owner) then filter[#filter + 1] = owner end
+                        for _, other in ipairs(orbs) do
+                            if other ~= orb then filter[#filter + 1] = other end
+                        end
+
+                        local tr = util.TraceHull({
+                            start  = pos,
+                            endpos = pos + dir * (speed * dt),
+                            mins   = Vector(-radius, -radius, -radius),
+                            maxs   = Vector(radius, radius, radius),
+                            filter = filter,
+                            mask   = MASK_SOLID
+                        })
+
+                        if tr.Hit then
+                            local normal = tr.HitNormal
+                            local reflect = dir - 2 * dir:Dot(normal) * normal
+                            if reflect:LengthSqr() < 0.01 then
+                                reflect = -dir
+                            end
+                            phys:SetVelocity(reflect * speed)
+
+                            if tr.HitNonWorld and IsValid(tr.Entity) and tr.Entity ~= owner then
+                                local now = CurTime()
+                                if now - (orbHitTimes[orb] or 0) >= 0.1 then
+                                    orbHitTimes[orb] = now
+                                    local dmg = DamageInfo()
+                                    dmg:SetDamage(100)
+                                    dmg:SetDamageType(DMG_GENERIC)
+                                    dmg:SetAttacker(IsValid(owner) and owner or orb)
+                                    dmg:SetInflictor(orb)
+                                    tr.Entity:TakeDamageInfo(dmg)
+                                end
+                            end
+                        end
+                    end
                 end
-                orb:SetSaveValue("m_nBounceCount", 0)
-                orb:SetSaveValue("m_bBounceDie", false)
-                orb:SetSaveValue("m_flLifeTime", CurTime() + (FUNGUNS_CONFIG and FUNGUNS_CONFIG:GetValue("theraytracinggun", "OrbLifetime") or 120))
             end
         end
     end)
 
-    hook.Add("PhysicsCollide", "FunPulseOrbMirrorReflect", function(data, ent)
-        if not IsValid(ent) then return end
-        if ent:GetClass() ~= "prop_combine_ball" then return end
-        if not ent:GetNWBool("FunPulseOrb", false) then return end
-
-        local preVel = orbVelocities[ent]
-        if not preVel then return end
-
-        local normal = data.HitNormal
-        local reflectVel = preVel - 2 * preVel:Dot(normal) * normal
-
-        local phys = ent:GetPhysicsObject()
-        if IsValid(phys) then
-            phys:SetVelocity(reflectVel)
-        end
-
-        ent:SetSaveValue("m_nBounceCount", 0)
-        ent:SetSaveValue("m_flLifeTime", CurTime() + (FUNGUNS_CONFIG and FUNGUNS_CONFIG:GetValue("theraytracinggun", "OrbLifetime") or 120))
-    end)
-
     hook.Add("EntityRemoved", "FunPulseOrbCleanup", function(ent)
-        orbVelocities[ent] = nil
+        orbHitTimes[ent] = nil
     end)
 end
 
