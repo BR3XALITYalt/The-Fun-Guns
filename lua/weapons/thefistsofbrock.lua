@@ -17,10 +17,9 @@ SWEP.Base            = "weapon_base"
 SWEP.ViewModel       = "models/weapons/c_arms.mdl"
 SWEP.WorldModel      = ""
 SWEP.ViewModelFOV    = 54
--- c_arms.mdl already contains the arms. UseHands = true asks GMod for the
--- player's hands model instead, which is missing for many player models and
--- makes the fists invisible.
-SWEP.UseHands        = false
+-- Match the stock GMod fists weapon: UseHands = true draws the player model
+-- hands with c_arms.mdl. UseHands = false hides the fists on many setups.
+SWEP.UseHands        = true
 
 SWEP.Slot            = 0
 SWEP.SlotPos         = 1
