@@ -288,10 +288,64 @@ end
 
 if CLIENT then
     local planetMat = Material("theplanetgun/earth")
+    local glowMat = Material("sprites/glow04_noz")
+
+    local LON_STEPS = 24
+    local LAT_STEPS = 12
+    local SPIN_SPEED = 0.05 -- full turns per second (one turn every 20 seconds)
+
+    -- Unit sphere points, built once and reused for every frame.
+    local spherePoints = {}
+    for lat = 0, LAT_STEPS do
+        spherePoints[lat] = {}
+        local theta = math.pi * lat / LAT_STEPS
+        local st, ct = math.sin(theta), math.cos(theta)
+        for lon = 0, LON_STEPS do
+            local phi = 2 * math.pi * lon / LON_STEPS
+            spherePoints[lat][lon] = Vector(math.cos(phi) * st, math.sin(phi) * st, ct)
+        end
+    end
+
+    local function addVertex(pos, u, v)
+        mesh.Position(pos)
+        mesh.TexCoord(0, u, v)
+        mesh.AdvanceVertex()
+    end
 
     function ENT:Draw()
         local radius = self:GetNWFloat("PlanetRadius", 48)
+        local pos = self:GetPos()
+        local spin = (CurTime() * SPIN_SPEED) % 1
+
+        -- Soft glow around the planet.
+        render.SetMaterial(glowMat)
+        render.DrawSprite(pos, radius * 5, radius * 5, Color(110, 170, 255, 110))
+        render.DrawSprite(pos, radius * 3, radius * 3, Color(140, 200, 255, 90))
+
+        -- Textured sphere with a rotating texture for the spin.
         render.SetMaterial(planetMat)
-        render.DrawSphere(self:GetPos(), radius, 48, 48, Color(255, 255, 255, 255))
+        mesh.Begin(MATERIAL_TRIANGLES, LON_STEPS * LAT_STEPS * 6)
+        for lat = 0, LAT_STEPS - 1 do
+            local row1 = spherePoints[lat]
+            local row2 = spherePoints[lat + 1]
+            local v1 = lat / LAT_STEPS
+            local v2 = (lat + 1) / LAT_STEPS
+            for lon = 0, LON_STEPS - 1 do
+                local p1 = pos + row1[lon] * radius
+                local p2 = pos + row1[lon + 1] * radius
+                local p3 = pos + row2[lon + 1] * radius
+                local p4 = pos + row2[lon] * radius
+                local u1 = lon / LON_STEPS + spin
+                local u2 = (lon + 1) / LON_STEPS + spin
+
+                addVertex(p1, u1, v1)
+                addVertex(p2, u2, v1)
+                addVertex(p3, u2, v2)
+                addVertex(p1, u1, v1)
+                addVertex(p3, u2, v2)
+                addVertex(p4, u1, v2)
+            end
+        end
+        mesh.End()
     end
 end

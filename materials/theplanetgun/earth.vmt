@@ -3,4 +3,5 @@
 	"$basetexture" "theplanetgun/earth"
 	"$nolod" "1"
 	"$vertexcolor" "1"
+	"$nocull" "1"
 }
