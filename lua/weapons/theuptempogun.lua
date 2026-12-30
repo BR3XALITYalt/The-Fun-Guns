@@ -69,45 +69,22 @@ local function FindUptempoSounds()
 end
 
 -- =========================
--- Echo implementation (no separate echo volume variable)
--- Echo volume will be derived from SWEP.MainVolume (60% by default)
+-- Reverb implementation
+-- Uses a Source DSP preset so the kick gets a real reverb tail.
+-- 23 = Cavern S, 24 = Cavern M, 25 = Cavern L, 9 = Chamber M
+-- More presets: https://wiki.facepunch.com/gmod/DSP_Presets
 -- =========================
-local ECHO_FADE_TIME = 1.2  -- seconds for the echo to fade out
-local ECHO_STOP_AFTER = 1.4 -- safety stop after this many seconds
-local ECHO_RELATIVE = 0.6   -- echo loudness relative to main (no separate var)
+local REVERB_DSP = 24
 
--- Play a sound attached to an entity with a simple immediate echo (no pitch, no delayed start)
--- now takes mainVolume as an argument (so the function doesn't need to grab the SWEP from ent)
-local function PlayWithEcho(ent, soundPath, mainVolume)
+local function PlayWithReverb(ent, soundPath, mainVolume)
     if not IsValid(ent) then return end
     local vol = mainVolume or 1.0
 
-    -- play main hit immediately (use the provided main volume)
-    -- EmitSound( soundName, soundLevel, pitch, volume )
-    ent:EmitSound(soundPath, 75, 100, vol)
-
-    -- create an immediate overlapping copy that will fade out to simulate an echo/tail
-    local echo = CreateSound(ent, soundPath)
-    if not echo then return end
-
-    echo:Play()
-
-    -- set the echo to a reduced volume based on mainVolume (no separate echo variable)
-    if echo.ChangeVolume then
-        echo:ChangeVolume(vol * ECHO_RELATIVE, 0) -- set echo instantly relative to main
-        echo:ChangeVolume(0, ECHO_FADE_TIME)      -- fade echo out
-    end
-
-    -- stop/cleanup after a little longer than the fade to make sure it ends
-    timer.Simple(ECHO_STOP_AFTER, function()
-        if echo then
-            echo:Stop()
-        end
-    end)
+    -- EmitSound( soundName, soundLevel, pitch, volume, channel, flags, dsp )
+    ent:EmitSound(soundPath, 75, 100, vol, CHAN_AUTO, 0, REVERB_DSP)
 end
 
--- Backwards compatibility: some previous code might call PlayWithReverb
-PlayWithReverb = PlayWithEcho
+PlayWithEcho = PlayWithReverb
 
 -- =========================
 -- SWEP lifecycle
@@ -163,7 +140,7 @@ function SWEP:PrimaryAttack()
     -- play server-side sound/effects attached to owner (your echo function is okay)
     local snd = self.UptempoSounds and self.UptempoSounds[math.random(#self.UptempoSounds)] or nil
     if snd then
-        PlayWithEcho(self.Owner, snd, self.MainVolume)
+        PlayWithReverb(self.Owner, snd, self.MainVolume)
     end
 
     -- consume ammo & set next fire (server)
