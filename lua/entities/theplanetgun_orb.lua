@@ -5,7 +5,7 @@ ENT.Base = "base_anim"
 ENT.PrintName = "Planet Gun Sphere"
 ENT.Spawnable = false
 ENT.AdminSpawnable = false
-ENT.RenderGroup = RENDERGROUP_OPAQUE
+ENT.RenderGroup = RENDERGROUP_TRANSLUCENT
 
 local STATE_FLYING = 0
 local STATE_FROZEN = 1
@@ -81,17 +81,20 @@ if SERVER then
         local pos = self:GetPos()
         local r = self.Radius
 
-        local tr = util.TraceHull({
+        -- Trace only the center line, so the sphere flies freely until it reaches
+        -- its stop point or a wall.
+        local tr = util.TraceLine({
             start = pos,
             endpos = targetPos,
-            mins = Vector(-r, -r, -r),
-            maxs = Vector(r, r, r),
             filter = self,
-            mask = MASK_SOLID,
+            mask = MASK_SOLID_BRUSHONLY,
         })
 
         if tr.Hit then
-            self:SetPos(tr.HitPos - self.Dir * r)
+            local stopPos = tr.HitPos - self.Dir * r
+            if self.Dir:Dot(stopPos - pos) > 0 then
+                self:SetPos(stopPos)
+            end
             self:Freeze()
             return
         end
@@ -287,8 +290,10 @@ if SERVER then
 end
 
 if CLIENT then
-    local planetMat = Material("theplanetgun/earth")
-    local glowMat = Material("sprites/glow04_noz")
+    -- Load the jpg directly. A VMT cannot point at a jpg, so the image file is the material.
+    -- noclamp lets the texture wrap around while it spins; smooth gives soft filtering.
+    local planetMat = Material("theplanetgun/earth.jpg", "nocull smooth noclamp")
+    local glowMat = Material("theplanetgun/glow.png", "smooth")
 
     local LON_STEPS = 24
     local LAT_STEPS = 12
@@ -309,6 +314,7 @@ if CLIENT then
     local function addVertex(pos, u, v)
         mesh.Position(pos)
         mesh.TexCoord(0, u, v)
+        mesh.Color4(255, 255, 255, 255)
         mesh.AdvanceVertex()
     end
 
@@ -319,8 +325,8 @@ if CLIENT then
 
         -- Soft glow around the planet.
         render.SetMaterial(glowMat)
-        render.DrawSprite(pos, radius * 5, radius * 5, Color(110, 170, 255, 110))
-        render.DrawSprite(pos, radius * 3, radius * 3, Color(140, 200, 255, 90))
+        render.DrawSprite(pos, radius * 4.5, radius * 4.5, Color(110, 170, 255, 70))
+        render.DrawSprite(pos, radius * 2.6, radius * 2.6, Color(150, 200, 255, 80))
 
         -- Textured sphere with a rotating texture for the spin.
         render.SetMaterial(planetMat)

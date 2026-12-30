@@ -89,17 +89,17 @@ local aimDir = owner:GetAimVector():GetNormalized()
 local radius = self.OrbRadius
 local startPos = owner:GetShootPos() + aimDir * 80
 
-local tr = util.TraceHull({
-start = owner:GetShootPos(),
+local shootPos = owner:GetShootPos()
+local tr = util.TraceLine({
+start = shootPos,
 endpos = startPos,
-mins = Vector(-radius, -radius, -radius),
-maxs = Vector(radius, radius, radius),
 filter = owner,
-mask = MASK_SOLID,
+mask = MASK_SOLID_BRUSHONLY,
 })
 
 if tr.Hit then
-startPos = tr.HitPos - aimDir * radius
+local dist = math.max(shootPos:Distance(tr.HitPos) - radius, 20)
+startPos = shootPos + aimDir * dist
 end
 
 local orb = ents.Create("theplanetgun_orb")
