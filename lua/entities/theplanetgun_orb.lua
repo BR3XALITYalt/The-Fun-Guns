@@ -11,12 +11,16 @@ local STATE_FLYING = 0
 local STATE_FROZEN = 1
 local STATE_SHRINKING = 2
 
-local function IsPropEntity(ent)
-    if not IsValid(ent) then return false end
-    local cls = ent:GetClass()
-    if cls == "prop_ragdoll" then return false end
-    if cls == "func_physbox" then return true end
-    return cls:sub(1, 5) == "prop_"
+local function GetPhysicsObjects(ent)
+    local list = {}
+    local count = ent:GetPhysicsObjectCount()
+    for i = 0, count - 1 do
+        local phys = ent:GetPhysicsObjectNum(i)
+        if IsValid(phys) then
+            list[#list + 1] = phys
+        end
+    end
+    return list
 end
 
 if SERVER then
@@ -107,9 +111,9 @@ if SERVER then
     end
 
     function ENT:CanOrbitProp(ent, owner)
-        if not IsPropEntity(ent) or ent == self or ent == owner then return false end
+        if not IsValid(ent) or ent == self or ent == owner then return false end
+        if ent:IsPlayer() or ent:IsPlayerHolding() then return false end
         if ent:GetMoveType() ~= MOVETYPE_VPHYSICS then return false end
-        if ent:IsPlayerHolding() then return false end
         local phys = ent:GetPhysicsObject()
         if not IsValid(phys) or not phys:IsMoveable() then return false end
         return true
@@ -150,6 +154,7 @@ if SERVER then
 
         self.OrbProps[ent] = {
             Phys = phys,
+            AllPhys = GetPhysicsObjects(ent),
             U = u,
             V = v,
             Angle = 0,
@@ -157,8 +162,10 @@ if SERVER then
             AngularSpeed = self.OrbitAngularSpeed * math.Rand(0.8, 1.25),
         }
 
-        phys:Wake()
-        phys:EnableGravity(false)
+        for _, p in ipairs(self.OrbProps[ent].AllPhys) do
+            p:Wake()
+            p:EnableGravity(false)
+        end
         phys:AddAngleVelocity(Vector(math.Rand(-40, 40), math.Rand(-40, 40), math.Rand(-40, 40)))
     end
 
@@ -189,7 +196,10 @@ if SERVER then
                 end
 
                 phys:Wake()
-                phys:EnableGravity(false)
+                for _, p in ipairs(data.AllPhys) do
+                    p:Wake()
+                    p:EnableGravity(false)
+                end
                 phys:SetVelocity(vel)
             end
         end
@@ -228,8 +238,13 @@ if SERVER then
             if IsValid(ent) then
                 local phys = ent:GetPhysicsObject()
                 if IsValid(phys) then
-                    phys:EnableGravity(true)
-                    phys:Wake()
+                    for i = 0, ent:GetPhysicsObjectCount() - 1 do
+                        local p = ent:GetPhysicsObjectNum(i)
+                        if IsValid(p) then
+                            p:EnableGravity(true)
+                            p:Wake()
+                        end
+                    end
                     if blast then
                         local diff = ent:GetPos() - center
                         local dir = diff:GetNormalized()
@@ -237,8 +252,15 @@ if SERVER then
                             dir = Vector(0, 0, 1)
                         end
                         dir = (dir + Vector(0, 0, 0.35)):GetNormalized()
-                        phys:SetVelocity(dir * self.BlastSpeed + VectorRand() * 100)
-                        phys:AddAngleVelocity(Vector(math.Rand(-200, 200), math.Rand(-200, 200), math.Rand(-200, 200)))
+                        local vel = dir * self.BlastSpeed + VectorRand() * 100
+                        local spin = Vector(math.Rand(-200, 200), math.Rand(-200, 200), math.Rand(-200, 200))
+                        for i = 0, ent:GetPhysicsObjectCount() - 1 do
+                            local p = ent:GetPhysicsObjectNum(i)
+                            if IsValid(p) then
+                                p:SetVelocity(vel)
+                                p:AddAngleVelocity(spin)
+                            end
+                        end
                     end
                 end
             end
@@ -256,20 +278,21 @@ if SERVER then
         end
         self:ReleaseProps(true)
 
-        -- Push other props around the blast too.
+        -- Push other physics entities around the blast too, including ragdolls and NPCs.
         for _, ent in ipairs(ents.FindInSphere(center, self.BlastRadius)) do
-            if not blasted[ent] and IsPropEntity(ent) and ent ~= self and ent ~= owner then
-                local phys = ent:GetPhysicsObject()
-                if IsValid(phys) and phys:IsMoveable() and ent:GetMoveType() == MOVETYPE_VPHYSICS and not ent:IsPlayerHolding() then
-                    local diff = ent:GetPos() - center
-                    local dir = diff:GetNormalized()
-                    if dir:LengthSqr() < 0.01 then
-                        dir = Vector(0, 0, 1)
-                    end
-                    dir = (dir + Vector(0, 0, 0.35)):GetNormalized()
-                    phys:Wake()
-                    phys:SetVelocity(dir * self.BlastSpeed + VectorRand() * 100)
-                    phys:AddAngleVelocity(Vector(math.Rand(-150, 150), math.Rand(-150, 150), math.Rand(-150, 150)))
+            if not blasted[ent] and self:CanOrbitProp(ent, owner) then
+                local diff = ent:GetPos() - center
+                local dir = diff:GetNormalized()
+                if dir:LengthSqr() < 0.01 then
+                    dir = Vector(0, 0, 1)
+                end
+                dir = (dir + Vector(0, 0, 0.35)):GetNormalized()
+                local vel = dir * self.BlastSpeed + VectorRand() * 100
+                local spin = Vector(math.Rand(-150, 150), math.Rand(-150, 150), math.Rand(-150, 150))
+                for _, p in ipairs(GetPhysicsObjects(ent)) do
+                    p:Wake()
+                    p:SetVelocity(vel)
+                    p:AddAngleVelocity(spin)
                 end
             end
         end
