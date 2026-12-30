@@ -17,7 +17,10 @@ SWEP.Base            = "weapon_base"
 SWEP.ViewModel       = "models/weapons/c_arms.mdl"
 SWEP.WorldModel      = ""
 SWEP.ViewModelFOV    = 54
-SWEP.UseHands        = true
+-- c_arms.mdl already contains the arms. UseHands = true asks GMod for the
+-- player's hands model instead, which is missing for many player models and
+-- makes the fists invisible.
+SWEP.UseHands        = false
 
 SWEP.Slot            = 0
 SWEP.SlotPos         = 1
@@ -131,7 +134,10 @@ function SWEP:Deploy()
     if IsValid(owner) and owner:IsPlayer() then
         local vm = owner:GetViewModel()
         if IsValid(vm) then
-            vm:SendViewModelMatchingSequence(vm:LookupSequence("fists_draw"))
+            local seq = vm:LookupSequence("fists_draw")
+            if seq and seq >= 0 then
+                vm:SendViewModelMatchingSequence(seq)
+            end
         end
     end
     return true
@@ -362,9 +368,12 @@ function SWEP:PrimaryAttack()
     if owner:IsPlayer() then
         local vm = owner:GetViewModel()
         if IsValid(vm) then
-            vm:SendViewModelMatchingSequence(vm:LookupSequence(anim))
-            local animRate = math.Clamp(self.Primary.Delay / delay, 1, self.AnimSpeedMax)
-            vm:SetPlaybackRate(animRate)
+            local seq = vm:LookupSequence(anim)
+            if seq and seq >= 0 then
+                vm:SendViewModelMatchingSequence(seq)
+                local animRate = math.Clamp(self.Primary.Delay / delay, 1, self.AnimSpeedMax)
+                vm:SetPlaybackRate(animRate)
+            end
         end
     end
 
