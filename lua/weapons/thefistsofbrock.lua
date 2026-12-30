@@ -9,7 +9,7 @@ SWEP.PrintName       = "The Fists Of Brock"
 SWEP.Author          = "BR3XALITYalt"
 SWEP.Purpose         = "Become one punch man! but not actually one punch man, that's copyright."
 SWEP.Instructions    = "Left click to punch. Hold to accelerate and lock on."
-SWEP.Category        = "The Fun Guns"
+SWEP.Category        = "The Fun Guns - Other"
 SWEP.Spawnable       = true
 SWEP.AdminOnly       = false
 SWEP.Base            = "weapon_base"
@@ -200,16 +200,15 @@ function SWEP:FindRagdollFor(ent)
     local npcPos = ent:GetPos()
     local best, bestD
     for _, rag in ipairs(ents.FindByClass("prop_ragdoll")) do
-        if not IsValid(rag) then continue end
-        if rag.ZippyGoreMod3_IsGibRagdoll then continue end
+        if IsValid(rag) and not rag.ZippyGoreMod3_IsGibRagdoll then
+            if rag.GetRagdollOwner and rag:GetRagdollOwner() == ent then
+                return rag
+            end
 
-        if rag.GetRagdollOwner and rag:GetRagdollOwner() == ent then
-            return rag
-        end
-
-        local d = rag:GetPos():DistToSqr(npcPos)
-        if d < 200 * 200 and (not bestD or d < bestD) then
-            best, bestD = rag, d
+            local d = rag:GetPos():DistToSqr(npcPos)
+            if d < 200 * 200 and (not bestD or d < bestD) then
+                best, bestD = rag, d
+            end
         end
     end
 
