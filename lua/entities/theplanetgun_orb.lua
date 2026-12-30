@@ -314,7 +314,7 @@ if CLIENT then
     local function addVertex(pos, u, v)
         mesh.Position(pos)
         mesh.TexCoord(0, u, v)
-        mesh.Color4(255, 255, 255, 255)
+        mesh.Color(255, 255, 255, 255)
         mesh.AdvanceVertex()
     end
 
