@@ -40,7 +40,7 @@ if SERVER then
         self.TotalDist = self.Speed * self.EaseTime / 3
         self.PullRadius = settings.PullRadius or 700
         self.OrbitAngularSpeed = settings.OrbitAngularSpeed or 1.1
-        self.FreezeDuration = settings.FreezeDuration or 15
+        self.FreezeDuration = settings.FreezeDuration or 20
         self.ShrinkDuration = settings.ShrinkDuration or 2
         self.BlastRadius = settings.BlastRadius or 900
         self.BlastSpeed = settings.BlastSpeed or 1500
@@ -287,20 +287,11 @@ if SERVER then
 end
 
 if CLIENT then
-    local STATE_COLORS = {
-        [STATE_FLYING] = Color(120, 190, 255),
-        [STATE_FROZEN] = Color(70, 130, 255),
-        [STATE_SHRINKING] = Color(255, 190, 90),
-    }
+    local planetMat = Material("theplanetgun/earth")
 
     function ENT:Draw()
-        local state = self:GetNWInt("PlanetState", STATE_FLYING)
         local radius = self:GetNWFloat("PlanetRadius", 48)
-        local pos = self:GetPos()
-        local col = STATE_COLORS[state] or STATE_COLORS[STATE_FLYING]
-
-        render.SetColorMaterial()
-        render.DrawSphere(pos, radius, 32, 32, col)
-        render.DrawWireframeSphere(pos, radius, 16, 16, Color(255, 255, 255, 200), true)
+        render.SetMaterial(planetMat)
+        render.DrawSphere(self:GetPos(), radius, 48, 48, Color(255, 255, 255, 255))
     end
 end

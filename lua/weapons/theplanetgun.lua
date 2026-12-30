@@ -2,7 +2,7 @@ SWEP.PrintName = "The Planet Gun"
     
 SWEP.Author = "BR3XALITY"
 SWEP.Purpose = "Fire a tiny planet that freezes, orbits props, then explodes."
-SWEP.Instructions = "left click to launch a planet"
+SWEP.Instructions = "left click to launch a planet, right click to remove the planet you face"
 SWEP.Category = "The Fun Guns - Guns"
 SWEP.Spawnable= true
 SWEP.AdminOnly = false
@@ -53,7 +53,7 @@ SWEP.LaunchSpeed = 1400
 SWEP.EaseTime = 1.6
 SWEP.PullRadius = 700
 SWEP.OrbitAngularSpeed = 1.1
-SWEP.FreezeTime = 15
+SWEP.FreezeTime = 20
 SWEP.ShrinkTime = 2.0
 SWEP.BlastRadius = 900
 SWEP.BlastSpeed = 1500
@@ -125,7 +125,41 @@ BlastSpeed = self.BlastSpeed,
 end
 
 function SWEP:SecondaryAttack()
+if CurTime() < (self:GetNextSecondaryFire() or 0) then return end
+self:SetNextSecondaryFire( CurTime() + 0.25 )
+if SERVER then
+self:RemoveFacedPlanet()
+end
+end
 
+function SWEP:RemoveFacedPlanet()
+local owner = self:GetOwner()
+if not IsValid(owner) then return end
+
+local shootPos = owner:GetShootPos()
+local aimDir = owner:GetAimVector():GetNormalized()
+local best, bestDist
+
+for _, orb in ipairs(ents.FindByClass("theplanetgun_orb")) do
+if IsValid(orb) then
+local toOrb = orb:GetPos() - shootPos
+local along = toOrb:Dot(aimDir)
+if along > 0 then
+local radius = orb:GetNWFloat("PlanetRadius", self.OrbRadius)
+local closest = shootPos + aimDir * along
+local off = orb:GetPos():Distance(closest)
+local tolerance = radius + math.max(60, along * 0.05)
+if off <= tolerance and (not bestDist or along < bestDist) then
+best, bestDist = orb, along
+end
+end
+end
+end
+
+if IsValid(best) then
+best:EmitSound("Weapon_Combine.Special1")
+best:Remove()
+end
 end
 
 function SWEP:Reload()
