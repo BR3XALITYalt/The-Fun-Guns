@@ -232,6 +232,9 @@ if SERVER then
         -- Speed at the near point of an ellipse with this near point and apoapsis.
         local speed = math.sqrt(GRAVITY_GM * 2 * apo / (orbitDist * (orbitDist + apo)))
         local vel = tangent * speed + radial * (speed * math.Rand(-0.03, 0.03))
+        -- The orb owns the orbit path. Do not read velocity back from the engine.
+        data.Pos = ent:GetPos()
+        data.Vel = vel
 
         -- Give every physics part the velocity, so ragdolls move as one body.
         for _, item in ipairs(data.AllPhys) do
@@ -253,6 +256,16 @@ if SERVER then
                 p:EnableDrag(true)
                 p:SetDamping(item.Linear, item.Angular)
                 p:Wake()
+            end
+        end
+    end
+
+    function ENT:MovePhysParts(data, delta)
+        for _, item in ipairs(data.AllPhys) do
+            local p = item.Phys
+            if IsValid(p) then
+                p:Wake()
+                p:SetPos(p:GetPos() + delta, true)
             end
         end
     end
@@ -284,10 +297,10 @@ if SERVER then
         return false
     end
 
-    function ENT:ExplodeProp(ent)
+    function ENT:ExplodeProp(ent, pos)
         self.OrbProps[ent] = nil
         if not IsValid(ent) then return end
-        local pos = ent:GetPos()
+        pos = pos or ent:GetPos()
         local ed = EffectData()
         ed:SetOrigin(pos)
         ed:SetScale(1)
@@ -312,8 +325,10 @@ if SERVER then
             if not IsValid(phys) then
                 self.OrbProps[ent] = nil
             else
-                local pos = ent:GetPos()
-                local vel = ent:GetVelocity()
+                -- Use the orb's own orbit state, not the engine state. Engine
+                -- contacts (ground, props) would otherwise bleed off speed.
+                local pos = data.Pos or ent:GetPos()
+                local vel = data.Vel or ent:GetVelocity()
 
                 -- Integrate gravity from every planet in range.
                 for _ = 1, SIM_SUBSTEPS do
@@ -334,6 +349,9 @@ if SERVER then
                     pos = pos + vel * h
                 end
 
+                data.Pos = pos
+                data.Vel = vel
+
                 local stillPulled = false
                 for _, orb in ipairs(planets) do
                     if pos:DistToSqr(orb:GetPos()) <= (orb.PullRadius * RELEASE_RANGE_FACTOR) ^ 2 then
@@ -343,8 +361,14 @@ if SERVER then
                 end
 
                 if not ent:IsPlayerHolding() and self:TouchesPlanet(ent, data, planets, pos) then
-                    self:ExplodeProp(ent)
+                    self:ExplodeProp(ent, pos)
                 elseif stillPulled and not ent:IsPlayerHolding() then
+                    -- Put the prop back on the simulated path if world geometry or
+                    -- other props pushed it off.
+                    local delta = pos - ent:GetPos()
+                    if delta:LengthSqr() > 0.25 then
+                        self:MovePhysParts(data, delta)
+                    end
                     for _, item in ipairs(data.AllPhys) do
                         local p = item.Phys
                         if IsValid(p) then
