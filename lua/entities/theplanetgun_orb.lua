@@ -15,14 +15,6 @@ local STATE_SHRINKING = 2
 local GRAVITY_GM = 1.8e7
 local SIM_SUBSTEPS = 8
 local MAX_ORBIT_SPEED = 2500
-local FIG8_CHANCE = 0.45
-local FIG8_MIN_DIST = 250
-local FIG8_MAX_DIST_FACTOR = 0.65
--- Periodic figure-8 solution for two equal fixed masses at (-1, 0) and (1, 0).
-local FIG8_X = -0.401
-local FIG8_Y = 1.527
-local FIG8_VX = 1.031
-local FIG8_VY = 0.192
 
 local function GetPhysicsObjects(ent)
     local list = {}
@@ -32,6 +24,23 @@ local function GetPhysicsObjects(ent)
         if IsValid(phys) then
             list[#list + 1] = phys
         end
+    end
+    return list
+end
+
+-- Rough radius of a prop, used to find when it touches the planet surface.
+local function GetPropRadius(ent)
+    local mins = ent:OBBMins()
+    local maxs = ent:OBBMaxs()
+    return ((maxs.x - mins.x) + (maxs.y - mins.y) + (maxs.z - mins.z)) / 6
+end
+
+-- Store each physics part and its old damping values before we change them.
+local function PreparePhysList(ent)
+    local list = {}
+    for _, p in ipairs(GetPhysicsObjects(ent)) do
+        local linear, angular = p:GetDamping()
+        list[#list + 1] = { Phys = p, Linear = linear, Angular = angular }
     end
     return list
 end
@@ -177,69 +186,6 @@ if SERVER then
         end
     end
 
-    local function OrthoPerp(u)
-        local ref = math.abs(u.z) < 0.9 and Vector(0, 0, 1) or Vector(1, 0, 0)
-        return u:Cross(ref):GetNormalized()
-    end
-
-    function ENT:TryFigure8(ent, phys, data, planets)
-        if #planets < 2 then return false end
-        for i = 1, #planets - 1 do
-            for j = i + 1, #planets do
-                local orbA, orbB = planets[i].Orb, planets[j].Orb
-                local posA, posB = orbA:GetPos(), orbB:GetPos()
-                local axis = posB - posA
-                local d = axis:Length()
-                local pullLimit = math.min(orbA.PullRadius, orbB.PullRadius) * FIG8_MAX_DIST_FACTOR
-                if d >= FIG8_MIN_DIST and d <= pullLimit then
-                    local u = axis / d
-                    local b1 = OrthoPerp(u)
-                    local b2 = u:Cross(b1):GetNormalized()
-                    local a = math.Rand(0, math.pi * 2)
-                    local w = (b1 * math.cos(a) + b2 * math.sin(a)):GetNormalized()
-
-                    -- Scale the figure-8 solution to the distance between the planets.
-                    local rScale = d * 0.5
-                    local vScale = math.sqrt(GRAVITY_GM / rScale)
-                    local flipY = math.Rand(0, 1) < 0.5 and -1 or 1
-                    local reverse = math.Rand(0, 1) < 0.5 and -1 or 1
-                    local x = FIG8_X * rScale
-                    local y = FIG8_Y * rScale * flipY
-                    local vx = FIG8_VX * vScale * reverse
-                    local vy = FIG8_VY * vScale * reverse * flipY
-
-                    local mid = (posA + posB) * 0.5
-                    local target = mid + u * x + w * y
-                    local vel = u * vx + w * vy
-
-                    -- Skip if the start point is in a wall or too close to a planet.
-                    local blocked = false
-                    for _, orb in ipairs({ orbA, orbB }) do
-                        if target:Distance(orb:GetPos()) < (orb.Radius or 48) + 40 then
-                            blocked = true
-                        end
-                    end
-                    if not blocked then
-                        local tr = util.TraceLine({
-                            start = mid,
-                            endpos = target,
-                            filter = ent,
-                            mask = MASK_SOLID_BRUSHONLY,
-                        })
-                        blocked = tr.Hit
-                    end
-                    if not blocked then
-                        ent:SetPos(target)
-                        phys:SetVelocity(vel)
-                        phys:AddAngleVelocity(Vector(math.Rand(-30, 30), math.Rand(-30, 30), math.Rand(-30, 30)))
-                        return true
-                    end
-                end
-            end
-        end
-        return false
-    end
-
     function ENT:AddOrbitProp(ent)
         local phys = ent:GetPhysicsObject()
         if not IsValid(phys) then return end
@@ -249,53 +195,93 @@ if SERVER then
 
         local data = {
             Phys = phys,
-            AllPhys = GetPhysicsObjects(ent),
+            AllPhys = PreparePhysList(ent),
         }
 
-        for _, p in ipairs(data.AllPhys) do
-            p:Wake()
-            p:EnableGravity(false)
-        end
-
-        local madeFigure8 = false
-        if math.Rand(0, 1) < FIG8_CHANCE then
-            madeFigure8 = self:TryFigure8(ent, phys, data, planets)
-        end
-
-        if not madeFigure8 then
-            -- Start with an orbit velocity for the current distance. Gravity then
-            -- bends it into an ellipse with its own radius.
-            local orb = planets[1].Orb
-            local diff = ent:GetPos() - orb:GetPos()
-            local dist = diff:Length()
-            local radial = (dist > 0.01 and diff / dist) or Vector(1, 0, 0)
-
-            local axis = Vector(math.Rand(-0.25, 0.25), math.Rand(-0.25, 0.25), 1):GetNormalized()
-            local tangent = axis:Cross(radial)
-            if tangent:LengthSqr() < 0.001 then
-                tangent = axis:Cross(Vector(1, 0, 0))
+        for _, item in ipairs(data.AllPhys) do
+            local p = item.Phys
+            if IsValid(p) then
+                p:Wake()
+                p:EnableGravity(false)
+                -- Turn off air drag and linear damping so the orbit keeps its energy.
+                p:EnableDrag(false)
+                p:SetDamping(0, item.Angular)
             end
-            tangent:Normalize()
-
-            local orbitDist = math.max(dist, (orb.Radius or 48) + 40)
-            local speed = math.sqrt(GRAVITY_GM / orbitDist) * math.Rand(0.82, 1.08)
-            local vel = tangent * speed + radial * (speed * math.Rand(-0.08, 0.08))
-
-            phys:SetVelocity(vel)
-            phys:AddAngleVelocity(Vector(math.Rand(-40, 40), math.Rand(-40, 40), math.Rand(-40, 40)))
         end
+
+        -- Give the prop a starting orbit velocity around the nearest planet.
+        -- After that, gravity alone decides where it goes.
+        local orb = planets[1].Orb
+        local diff = ent:GetPos() - orb:GetPos()
+        local dist = diff:Length()
+        local radial = (dist > 0.01 and diff / dist) or Vector(1, 0, 0)
+
+        local axis = Vector(math.Rand(-0.25, 0.25), math.Rand(-0.25, 0.25), 1):GetNormalized()
+        local tangent = axis:Cross(radial)
+        if tangent:LengthSqr() < 0.001 then
+            tangent = axis:Cross(Vector(1, 0, 0))
+        end
+        tangent:Normalize()
+
+        local orbitDist = math.max(dist, (orb.Radius or 48) + 40)
+        local speed = math.sqrt(GRAVITY_GM / orbitDist) * math.Rand(0.95, 1.10)
+        local vel = tangent * speed + radial * (speed * math.Rand(-0.05, 0.05))
+
+        phys:SetVelocity(vel)
+        phys:AddAngleVelocity(Vector(math.Rand(-40, 40), math.Rand(-40, 40), math.Rand(-40, 40)))
 
         self.OrbProps[ent] = data
     end
 
-    function ENT:ReleaseSingle(ent)
-        self.OrbProps[ent] = nil
-        if IsValid(ent) then
-            for _, p in ipairs(GetPhysicsObjects(ent)) do
+    function ENT:RestorePhys(data)
+        for _, item in ipairs(data.AllPhys) do
+            local p = item.Phys
+            if IsValid(p) then
                 p:EnableGravity(true)
+                p:EnableDrag(true)
+                p:SetDamping(item.Linear, item.Angular)
                 p:Wake()
             end
         end
+    end
+
+    function ENT:ReleaseSingle(ent)
+        local data = self.OrbProps[ent]
+        self.OrbProps[ent] = nil
+        if data then
+            self:RestorePhys(data)
+        end
+    end
+
+    function ENT:TouchesPlanet(ent, data, planets, pos)
+        local propRadius = GetPropRadius(ent)
+        for _, orb in ipairs(planets) do
+            local orbPos = orb:GetPos()
+            local orbRadius = orb:GetNWFloat("PlanetRadius", orb.Radius or 48)
+            if pos:Distance(orbPos) <= orbRadius + propRadius then
+                return true
+            end
+            -- Also check each part of multi-part props, like ragdolls.
+            for _, item in ipairs(data.AllPhys) do
+                local p = item.Phys
+                if IsValid(p) and p:GetPos():Distance(orbPos) <= orbRadius + 4 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    function ENT:ExplodeProp(ent)
+        self.OrbProps[ent] = nil
+        if not IsValid(ent) then return end
+        local pos = ent:GetPos()
+        local ed = EffectData()
+        ed:SetOrigin(pos)
+        ed:SetScale(1)
+        util.Effect("Explosion", ed)
+        sound.Play("ambient/explosions/explode_4.wav", pos, 95, 115, 1)
+        ent:Remove()
     end
 
     function ENT:UpdateOrbit()
@@ -344,11 +330,15 @@ if SERVER then
                     end
                 end
 
-                if stillPulled and not ent:IsPlayerHolding() then
-                    for _, p in ipairs(data.AllPhys) do
+                if not ent:IsPlayerHolding() and self:TouchesPlanet(ent, data, planets, pos) then
+                    self:ExplodeProp(ent)
+                elseif stillPulled and not ent:IsPlayerHolding() then
+                    for _, item in ipairs(data.AllPhys) do
+                        local p = item.Phys
                         if IsValid(p) then
                             p:Wake()
                             p:EnableGravity(false)
+                            p:EnableDrag(false)
                         end
                     end
                     phys:SetVelocity(vel)
@@ -388,18 +378,12 @@ if SERVER then
 
     function ENT:ReleaseProps(blast)
         local center = self:GetPos()
-        for ent, _ in pairs(self.OrbProps) do
+        for ent, data in pairs(self.OrbProps) do
             if IsValid(ent) then
-                local phys = ent:GetPhysicsObject()
-                if IsValid(phys) then
-                    for i = 0, ent:GetPhysicsObjectCount() - 1 do
-                        local p = ent:GetPhysicsObjectNum(i)
-                        if IsValid(p) then
-                            p:EnableGravity(true)
-                            p:Wake()
-                        end
-                    end
-                    if blast then
+                self:RestorePhys(data)
+                if blast then
+                    local phys = ent:GetPhysicsObject()
+                    if IsValid(phys) then
                         local diff = ent:GetPos() - center
                         local dir = diff:GetNormalized()
                         if dir:LengthSqr() < 0.01 then
