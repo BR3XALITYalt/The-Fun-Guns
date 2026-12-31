@@ -260,16 +260,6 @@ if SERVER then
         end
     end
 
-    function ENT:MovePhysParts(data, delta)
-        for _, item in ipairs(data.AllPhys) do
-            local p = item.Phys
-            if IsValid(p) then
-                p:Wake()
-                p:SetPos(p:GetPos() + delta, true)
-            end
-        end
-    end
-
     function ENT:ReleaseSingle(ent)
         local data = self.OrbProps[ent]
         self.OrbProps[ent] = nil
@@ -363,12 +353,8 @@ if SERVER then
                 if not ent:IsPlayerHolding() and self:TouchesPlanet(ent, data, planets, pos) then
                     self:ExplodeProp(ent, pos)
                 elseif stillPulled and not ent:IsPlayerHolding() then
-                    -- Put the prop back on the simulated path if world geometry or
-                    -- other props pushed it off.
-                    local delta = pos - ent:GetPos()
-                    if delta:LengthSqr() > 0.25 then
-                        self:MovePhysParts(data, delta)
-                    end
+                    -- The engine still blocks the prop with world geometry and other
+                    -- props. It only drives the motion, so the orbit path stays the same.
                     for _, item in ipairs(data.AllPhys) do
                         local p = item.Phys
                         if IsValid(p) then
