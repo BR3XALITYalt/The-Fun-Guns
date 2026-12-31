@@ -15,6 +15,7 @@ local STATE_SHRINKING = 2
 local GRAVITY_GM = 1.8e7
 local SIM_SUBSTEPS = 8
 local MAX_ORBIT_SPEED = 2500
+local RELEASE_RANGE_FACTOR = 1.6
 
 local function GetPhysicsObjects(ent)
     local list = {}
@@ -224,10 +225,21 @@ if SERVER then
         tangent:Normalize()
 
         local orbitDist = math.max(dist, (orb.Radius or 48) + 40)
-        local speed = math.sqrt(GRAVITY_GM / orbitDist) * math.Rand(0.95, 1.10)
-        local vel = tangent * speed + radial * (speed * math.Rand(-0.05, 0.05))
+        -- Aim for an orbit that reaches farther out. The ^0.5 pick gives
+        -- higher weight to orbits with a far apoapsis (far side).
+        local maxApo = self.PullRadius * 1.25
+        local apo = orbitDist + math.max(maxApo - orbitDist, 0) * math.Rand(0, 1) ^ 0.5
+        -- Speed at the near point of an ellipse with this near point and apoapsis.
+        local speed = math.sqrt(GRAVITY_GM * 2 * apo / (orbitDist * (orbitDist + apo)))
+        local vel = tangent * speed + radial * (speed * math.Rand(-0.03, 0.03))
 
-        phys:SetVelocity(vel)
+        -- Give every physics part the velocity, so ragdolls move as one body.
+        for _, item in ipairs(data.AllPhys) do
+            local p = item.Phys
+            if IsValid(p) then
+                p:SetVelocity(vel)
+            end
+        end
         phys:AddAngleVelocity(Vector(math.Rand(-40, 40), math.Rand(-40, 40), math.Rand(-40, 40)))
 
         self.OrbProps[ent] = data
@@ -309,7 +321,7 @@ if SERVER then
                     for _, orb in ipairs(planets) do
                         local diff = orb:GetPos() - pos
                         local dist = diff:Length()
-                        if dist <= orb.PullRadius and dist > 0.001 then
+                        if dist <= orb.PullRadius * RELEASE_RANGE_FACTOR and dist > 0.001 then
                             local rEff = math.max(dist, orb.Radius or 48)
                             accel = accel + (diff / dist) * (GRAVITY_GM / (rEff * rEff))
                         end
@@ -324,7 +336,7 @@ if SERVER then
 
                 local stillPulled = false
                 for _, orb in ipairs(planets) do
-                    if pos:DistToSqr(orb:GetPos()) <= (orb.PullRadius * 1.6) ^ 2 then
+                    if pos:DistToSqr(orb:GetPos()) <= (orb.PullRadius * RELEASE_RANGE_FACTOR) ^ 2 then
                         stillPulled = true
                         break
                     end
@@ -339,9 +351,9 @@ if SERVER then
                             p:Wake()
                             p:EnableGravity(false)
                             p:EnableDrag(false)
+                            p:SetVelocity(vel)
                         end
                     end
-                    phys:SetVelocity(vel)
                 else
                     self:ReleaseSingle(ent)
                 end
